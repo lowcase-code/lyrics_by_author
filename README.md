@@ -85,3 +85,13 @@ Search depends on page markup and availability. Short texts may be skipped, and 
 ```sh
 python -m unittest discover -s tests -v
 ```
+
+## License and use
+
+The original software and documentation in this repository are released under the [MIT License](LICENSE). You are free to use, modify, share, and sell the software, including in commercial and closed-source projects. Keep the copyright notice (including the author's GitHub URL) and the MIT permission notice in copies or substantial portions of the software.
+
+**Original author:** [lowcase-code](https://github.com/lowcase-code). If you include this project in your own work, a credit in your README or credits page is appreciated.
+
+Suggested credit: `Lyrics by Author — lowcase-code (https://github.com/lowcase-code)`.
+
+This license applies only to material the project author has the right to license. Third-party lyrics, recordings, artwork, catalog content, and dependencies are not relicensed by this project. Respect the applicable rights, licenses, and source websites' terms when obtaining or using such material. Lyrics obtained with the tool are not granted an MIT license.
