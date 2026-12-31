@@ -29,7 +29,8 @@ def deny_network(event, args):
 
 
 def empty_network(app):
-    net = Mock()
+    net = Mock(offline=False)
+    net.allows.return_value = True
     net.get.return_value = "[]"
     net.page.return_value = app.BeautifulSoup("", "html.parser")
     return net
@@ -45,6 +46,7 @@ def direct_conflict(app):
     net.page.side_effect = lambda url: page if url == URL else empty
     track = app.Track("001", "Test", (URL,), "Brand")
     value, _, _ = app.Finder(net).find(track)
+    net.page.assert_called_once_with(URL)
     return not value
 
 
@@ -54,8 +56,10 @@ def ambiguous_artist(app):
         dict(id=42, artistName="Brand New", trackName="Test", plainLyrics=TEXT)
     ])
     track = app.Track("001", "Test", (), "Brand")
-    value, _, _ = app.Finder(net).find(track)
-    return not value
+    finder = app.Finder(net)
+    value, _, _ = finder.find(track)
+    net.get.assert_called_once()
+    return not value and finder.outcome == "needs_review"
 
 
 def wrong_version(app):
@@ -102,7 +106,7 @@ def dns_vs_missing(app):
 def resume_collision(app):
     first = app.Track("001", "Test", (), "Brand")
     second = app.Track("001", "Test", (), "Other Artist")
-    finder = Mock(notes=[])
+    finder = Mock(attempts=[], outcome="matched", reason="fixture", candidate=None)
     finder.find.return_value = (TEXT, URL, "fixture")
     with tempfile.TemporaryDirectory() as folder:
         out = Path(folder)
@@ -111,8 +115,12 @@ def resume_collision(app):
         before = original.read_bytes()
         same = run_one(app, out, first, finder)
         finder.find.return_value = ("Different synthetic fixture", URL + "-2", "fixture")
-        other = run_one(app, out, second, finder)
-        return same != other and original.read_bytes() == before
+        try:
+            run_one(app, out, second, finder)
+        except ValueError as exc:
+            return ("another artist" in str(exc) and same == "matched" and
+                    original.read_bytes() == before and finder.find.call_count == 1)
+        return False
 
 
 CHECKS = (

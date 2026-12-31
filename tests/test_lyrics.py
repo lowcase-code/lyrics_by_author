@@ -53,8 +53,9 @@ class DiscographyTests(unittest.TestCase):
             self.assertEqual(next(app.tracks(path, artist="Another Artist")).title, "Song")
 
     def test_source_wins_and_resume_preserves_user_edits(self):
-        net = Mock()
-        net.page.return_value = page('<div class="lyrics">' + LINES.replace("\n", "<br>") + "</div>")
+        net = Mock(offline=False)
+        net.allows.return_value = True
+        net.page.return_value = page('<title>Example Artist — First Song</title><div class="lyrics">' + LINES.replace("\n", "<br>") + "</div>")
         finder = app.Finder(net)
         track = next(app.tracks(TEMPLATE))
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
@@ -67,13 +68,15 @@ class DiscographyTests(unittest.TestCase):
             self.assertEqual(dest.read_text(encoding="utf-8"), "Local notes")
             net.page.assert_called_once_with(track.urls[0])
             net.get.assert_not_called()
-            with (out / "report.csv").open(encoding="utf-8-sig", newline="") as f:
+            with (out / "catalog.csv").open(encoding="utf-8-sig", newline="") as f:
                 row = next(csv.DictReader(f, delimiter=";"))
-            self.assertEqual(row["URL текста"], track.urls[0])
-            self.assertIn("Example Artist", parse_qs(urlsplit(row["Поиск вручную"]).query)["q"][0])
+            self.assertEqual(row["url"], track.urls[0])
+            self.assertEqual(row["file_state"], "edited")
+            self.assertEqual(row["outcome"], "needs_review")
 
     def test_lrclib_checks_artist_and_skips_rebus_catalog(self):
-        net = Mock()
+        net = Mock(offline=False)
+        net.allows.return_value = True
         track = list(app.tracks(TEMPLATE))[1]
         net.get.return_value = json.dumps([
             dict(id=1, trackName=track.title, artistName="REBUS", plainLyrics=LINES),
@@ -86,24 +89,21 @@ class DiscographyTests(unittest.TestCase):
         self.assertEqual(query["artist_name"], [track.artist])
         net.page.assert_not_called()
 
-    def test_search_checks_result_and_destination(self):
-        net = Mock()
-        track = list(app.tracks(TEMPLATE))[1]
-        net.get.side_effect = TimeoutError("offline")
-        net.page.side_effect = [
-            page('<a class="result__a" href="https://example.org/bad">REBUS Second Song</a>'
-                 '<a class="result__a" href="https://example.org/good">Example Artist Second Song</a>'),
-            page('<h1>Example Artist — Second Song</h1><div class="lyrics">' + LINES + '</div>'),
-        ]
-        value, url, _ = app.Finder(net).find(track)
-        self.assertEqual((value, url), (LINES, "https://example.org/good"))
-        query = parse_qs(urlsplit(net.page.call_args_list[0].args[0]).query)
-        self.assertIn(track.artist, query["q"][0])
+    def test_opt_in_page_checks_destination_and_stops_on_match(self):
+        net = Mock(offline=False)
+        net.allows.return_value = True
+        url = "https://example.org/good"
+        track = app.Track("002", "Second Song", (url,), "Example Artist")
+        net.page.return_value = page('<h1>Example Artist — Second Song</h1><div class="lyrics">' + LINES + '</div>')
+        value, found, _ = app.Finder(net).find(track)
+        self.assertEqual((value, found), (LINES, url))
+        net.get.assert_not_called()
         wrong = page('<title>REBUS Second Song</title><div class="lyrics">' + LINES + '</div>')
         self.assertFalse(app.extract(wrong, url, track, searched=True))
 
     def test_album_does_not_reuse_unrelated_text(self):
-        net = Mock()
+        net = Mock(offline=False)
+        net.allows.return_value = True
         net.page.return_value = page('<div class="lyrics">' + LINES + '</div>')
         net.get.return_value = "[]"
         value, _, _ = app.Finder(net).find(next(app.tracks(SAMPLE)))
