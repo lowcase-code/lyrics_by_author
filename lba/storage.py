@@ -110,10 +110,14 @@ class Catalog:
                 CREATE TABLE IF NOT EXISTS history(
                     id INTEGER PRIMARY KEY, code TEXT NOT NULL, instant INTEGER, record TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS report_snapshots(
+                    slot INTEGER PRIMARY KEY, payload TEXT NOT NULL
+                );
             """)
             with self.db:
                 self.db.execute("BEGIN IMMEDIATE")
                 meta = self.db.execute("SELECT * FROM metadata").fetchone()
+                existing = meta is not None
                 if meta is None:
                     if not artist:
                         raise ValueError("Missing catalog owner")
@@ -132,6 +136,11 @@ class Catalog:
                     raise ValueError("Unsupported catalog version")
                 if (artist and self.artist != artist) or (catalog_id and self.catalog_id != catalog_id):
                     raise ValueError("This output belongs to another artist or list. Choose a different --out.")
+                if not self.db.execute("SELECT 1 FROM report_snapshots").fetchone():
+                    # A pre-upgrade catalog has no previous run to compare with.
+                    baseline = self._snapshot(self._rows()) if existing else {}
+                    self.db.executemany("INSERT INTO report_snapshots VALUES(?,?)",
+                                        [(slot, json.dumps(baseline)) for slot in (0, 1)])
             for code, in self.db.execute("SELECT code FROM tracks WHERE draft != ''").fetchall():
                 self._publish(code)
         except BaseException:
@@ -259,11 +268,33 @@ class Catalog:
         else:
             raise ValueError("Unknown review action")
 
-    def report(self, changed=()):
-        rows = []
-        for code, in self.db.execute("SELECT code FROM tracks ORDER BY code"):
-            row = self.state(code)
-            row["changed"] = code in changed
-            rows.append(row)
+    def _rows(self):
+        return [self.state(code) for code, in self.db.execute("SELECT code FROM tracks ORDER BY code")]
+
+    @staticmethod
+    def _snapshot(rows):
+        fields = ("outcome", "reason", "file_state", "source", "url", "candidate")
+        return {row["code"]: {key: row.get(key) for key in fields} for row in rows}
+
+    def report(self, *, advance=False):
+        # Only a completed catalog operation advances the comparison. Save it
+        # before writing exports so rebuilding a locked report keeps the diff.
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE" if advance else "BEGIN")
+            rows = self._rows()
+            current = self._snapshot(rows)
+            previous = json.loads(self.db.execute(
+                "SELECT payload FROM report_snapshots WHERE slot=?", (int(advance),)
+            ).fetchone()[0])
+            if advance:
+                self.db.executemany("UPDATE report_snapshots SET payload=? WHERE slot=?",
+                                    [(json.dumps(previous), 0), (json.dumps(current), 1)])
+        for row in rows:
+            code = row["code"]
+            before = previous.get(code)
+            row["changed"] = before != current[code]
+            row["previous_outcome"] = before["outcome"] if before else ""
+            row["previous_reason"] = before["reason"] if before else ""
+            row["previous_file_state"] = before["file_state"] if before else ""
         return dict(schema_version=SCHEMA_VERSION, artist=self.artist, tracks=rows)
 

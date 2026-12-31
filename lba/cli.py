@@ -79,12 +79,10 @@ def _execute(a, default):
             raise ValueError("Specify --out DIR")
         action = actions[0]
         with Catalog(a.out) as store:
-            changed = set()
             if action != "report":
                 code = (a.attach[0] if a.attach else getattr(a, action)).zfill(3)
                 store.review(code, action, Path(a.attach[1]) if a.attach else None)
-                changed.add(code)
-            export(store, changed)
+            export(store, advance=action != "report")
             print(a.out / "catalog.html")
         return 0
     if a.search_artist or a.mbid:
@@ -130,7 +128,7 @@ def _execute(a, default):
             print("Existing files will need review. Other missing IDs will be deferred.")
         if a.import_legacy:
             with Catalog(out, artist, identity, legacy=records) as store:
-                export(store, set(records))
+                export(store)
         return 0
     if a.retry and not (out / DB).is_file():
         raise ValueError("No previous run to retry")

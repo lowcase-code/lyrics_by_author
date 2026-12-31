@@ -33,9 +33,10 @@ def safe_cell(value):
     return text
 
 
-def export(store, changed=()):
-    data = store.report(changed)
-    fields = ["code", "title", "outcome", "reason", "file_state", "source", "url", "filename", "changed"]
+def export(store, *, advance=True):
+    data = store.report(advance=advance)
+    fields = ["code", "title", "outcome", "reason", "file_state", "source", "url", "filename", "changed",
+              "previous_outcome", "previous_reason", "previous_file_state"]
     output = io.StringIO(newline="")
     writer = csv.writer(output, delimiter=";", quoting=csv.QUOTE_ALL)
     writer.writerow(fields)
@@ -73,7 +74,6 @@ def run(items, out, finder, *, catalog_id=None, retry=False, refresh=False):
     if not items or len({t.artist for t in items}) != 1 or len({t.code for t in items}) != len(items):
         raise ValueError("Expected distinct track IDs for one artist")
     counts = Counter()
-    changed = set()
     with Catalog(out, items[0].artist, catalog_id) as store:
         # Validate every existing ID before making external calls or writing tracks.
         for track in items:
@@ -93,13 +93,10 @@ def run(items, out, finder, *, catalog_id=None, retry=False, refresh=False):
                                     url or (candidate.url if candidate else ""), tuple(finder.attempts), candidate)
                 store.save(track, decision, text.strip() + "\n" if text else "")
             current = store.state(track.code)
-            if any((old or {}).get(k) != current[k] for k in
-                   ("outcome", "reason", "file_state", "url", "source", "candidate")):
-                changed.add(track.code)
             status = current["outcome"]
             counts[status] += 1
             print(f"[{index}/{len(items)}] {track.code} {status} ({current['reason']})", flush=True)
-        export(store, changed)
+        export(store)
         print(store.folder / "catalog.html")
     return counts
 

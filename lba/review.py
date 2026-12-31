@@ -73,7 +73,8 @@ function update() {
   const term = query.value.trim().normalize('NFKC').toLowerCase();
   let visible = 0;
   for (const row of rows) {
-    const matches = !statusFilter || row.dataset.status === statusFilter;
+    const matches = statusFilter === 'changed' ? row.dataset.changed === 'yes'
+      : !statusFilter || row.dataset.status === statusFilter;
     row.hidden = !matches || !row.dataset.search.normalize('NFKC').toLowerCase().includes(term);
     if (!row.hidden) visible++;
   }
@@ -145,10 +146,18 @@ def _row(row):
             info += "<li>" + " · ".join(_e(attempt[k]) for k in ("provider", "outcome", "detail")
                                         if attempt.get(k)) + "</li>"
         info += "</ul></details>"
-    changed = '<small class="changed">Updated this run</small>' if row.get("changed") else ""
+    changed = ""
+    if row.get("changed"):
+        previous = row.get("previous_outcome")
+        detail = "New entry"
+        if previous:
+            values = [LABELS.get(previous, previous), row.get("previous_reason"), row.get("previous_file_state")]
+            detail = "Previously · " + " · ".join(_e(v).replace("_", " ") for v in values if v)
+        changed = f'<small class="changed">{detail}</small>'
+    flag = "yes" if changed else "no"
     retry = "yes" if status in RETRYABLE else "no"
     source = _source(candidate) or _source(row)
-    return f"""<tr data-status="{_e(status)}" data-retry="{retry}" data-search="{_e(search)}">
+    return f"""<tr data-status="{_e(status)}" data-retry="{retry}" data-changed="{flag}" data-search="{_e(search)}">
 <td class="id">{_e(row["code"])}</td>
 <td><strong>{_e(row["title"])}</strong><small>{_e(row.get("filename"))}</small>{source}</td>
 <td><span class="status">{_e(LABELS.get(status, status))}</span>
@@ -165,6 +174,9 @@ def render(data: dict) -> str:
         f'<button data-filter="{key}" aria-pressed="false">{label} · {counts[key]}</button>'
         for key, label in LABELS.items() if counts[key]
     )
+    changes = sum(bool(row.get("changed")) for row in rows)
+    if changes:
+        filters = f'<button data-filter="changed" aria-pressed="false">Changed · {changes}</button>' + filters
     digest = base64.b64encode(hashlib.sha256(SCRIPT.encode()).digest()).decode()
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -186,7 +198,8 @@ discography and FILE with your own TXT file. Quote paths that contain spaces.</p
 <p>Approval accepts the existing local file or saves the candidate if there is no file.
 Rejection records your decision. Retry processes all eligible
 tracks from the original list. Include --all again for alternate versions.</p>
-<p>Refresh this page after running a command. To rebuild the report, run</p>
+<p>Changed compares the catalog with the previous run or review action. Rebuilding the report
+keeps the comparison and checks local file states again. Refresh this page after running a command.</p>
 <code>lba --out DIR --report</code></details></aside>
 <table aria-label="Discography"><thead><tr><th>ID</th><th>Track and source</th>
 <th>Result and file</th><th>Evidence and next steps</th></tr></thead>

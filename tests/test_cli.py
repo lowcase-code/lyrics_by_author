@@ -1,4 +1,5 @@
 import contextlib
+import csv
 import io
 import json
 import tempfile
@@ -114,6 +115,51 @@ class CliTests(unittest.TestCase):
         with Catalog(self.out) as db:
             self.assertEqual(len(db.report()["tracks"]), 6)
         self.assertEqual(self.cmd("--report"), 0)
+        self.assertTrue(all(row["changed"] for row in self.rows().values()))
+
+    def test_saved_comparison_survives_locked_export_and_rebuild(self):
+        self.assertEqual(self.cmd("--demo"), 0)
+        with patch("lba.runner.write_atomic", side_effect=PermissionError):
+            self.assertEqual(self.cmd("--demo", "--retry"), 4)
+        for _ in range(2):
+            self.assertEqual(self.cmd("--report"), 0)
+            rows = self.rows()
+            self.assertEqual([k for k, row in rows.items() if row["changed"]], ["004"])
+            self.assertEqual(rows["004"]["previous_outcome"], "network_error")
+            self.assertEqual(rows["004"]["outcome"], "matched")
+            self.assertEqual(rows["004"]["previous_file_state"], "absent")
+        with (self.out / "catalog.csv").open(encoding="utf-8-sig", newline="") as stream:
+            exported = list(csv.DictReader(stream, delimiter=";"))
+        self.assertEqual(exported[3]["previous_reason"], "timeout")
+        page = (self.out / "catalog.html").read_text(encoding="utf-8")
+        self.assertIn("Previously · Network error · timeout · absent", page)
+        self.assertIn("Changed · 1", page)
+        self.assertNotIn("synthetic test fixture", page + str(rows) + str(exported))
+        self.assertEqual(self.cmd("--demo"), 0)
+        self.assertFalse(any(row["changed"] for row in self.rows().values()))
+
+    def test_compare_review_and_external_file_changes(self):
+        self.assertEqual(self.cmd("--demo"), 0)
+        self.assertEqual(self.cmd("--reject", "002"), 0)
+        self.assertEqual(self.rows()["002"]["previous_outcome"], "needs_review")
+        local = self.out / self.rows()["001"]["filename"]
+        local.write_bytes(b"edited locally")
+        self.assertEqual(self.cmd("--report"), 0)
+        self.assertEqual(self.rows()["001"]["previous_file_state"], "present")
+        self.assertEqual(self.rows()["001"]["file_state"], "edited")
+        self.assertTrue(self.rows()["001"]["changed"])
+        self.assertTrue(self.rows()["002"]["changed"])
+        self.assertEqual(self.cmd("--approve", "001"), 0)
+        self.assertFalse(self.rows()["002"]["changed"])
+        self.assertEqual(local.read_bytes(), b"edited locally")
+
+    def test_upgrade_uses_existing_records_as_baseline(self):
+        self.assertEqual(self.cmd("--demo"), 0)
+        with Catalog(self.out) as db:
+            db.db.execute("DROP TABLE report_snapshots")
+        self.assertEqual(self.cmd("--demo", "--retry"), 0)
+        self.assertEqual([k for k,v in self.rows().items() if v["changed"]], ["004"])
+        self.assertEqual(self.rows()["004"]["previous_outcome"], "network_error")
         self.assertEqual(len(self.rows()), 6)
 
     def test_spreadsheet_escaping(self):
