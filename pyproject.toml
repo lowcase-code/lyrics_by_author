@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=67", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lyrics-by-author"
+dynamic = ["version"]
+description = "Review an artist's discography and keep a local text archive with source metadata"
+requires-python = ">=3.10"
+readme = "README.md"
+license = {file = "LICENSE"}
+authors = [{name = "lowcase-code"}]
+dependencies = ["beautifulsoup4>=4.12,<5"]
+
+[project.urls]
+Homepage = "https://github.com/lowcase-code/lyrics_by_author"
+
+[project.scripts]
+lba = "lba.cli:main"
+
+[tool.setuptools]
+packages = ["lba"]
+
+[tool.setuptools.dynamic]
+version = {attr = "lba.__version__"}
+

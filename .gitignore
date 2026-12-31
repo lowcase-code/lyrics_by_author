@@ -18,3 +18,13 @@ output/
 report.csv
 *.txt
 !requirements.txt
+catalog.sqlite3*
+catalog.json
+catalog.html
+catalog.csv
+lba-demo/
+demo/
+dist/
+build/
+*.egg-info/
+*.whl

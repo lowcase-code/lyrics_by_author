@@ -1,90 +1,87 @@
 # Lyrics by Author
 
-[Русская инструкция](README.ru.md) · [Blank discography format](discography.template.md) · [REBUS example](REBUS_discography.md)
+[English quick start](docs/Guide.en.md) · [Українська](docs/Guide.uk.md) · [Русский](README.ru.md)
 
-A Python command-line tool that reads a Markdown discography, checks each track's sources and searches for missing lyrics. It writes one UTF-8 text file per match and records the source in a CSV report.
+Check a discography without audio files. Find candidate lyrics by performer and track, inspect uncertain matches, and keep a local archive with sources and review decisions. No AI account required. “Artist” refers to the performer, not necessarily the songwriter.
 
-**Change artists by changing the Markdown file.** The first heading supplies the artist name. You can write the list yourself or use the prompt below with an AI assistant. The script runs without an AI account or API key.
+**0.2.0b1 · beta.** Search can still return the wrong text when the source metadata is misleading. Review the source before using a match.
 
-## Quick start
+## See the workflow offline
 
-Use Python 3.10 or newer. Run these commands from a terminal.
-
-```sh
-git clone https://github.com/lowcase-code/lyrics_by_author.git
-cd lyrics_by_author
-python -m pip install -r requirements.txt
-python lyrics_by_author.py --list
-```
-
-The last command previews the bundled REBUS discography offline. Start with two tracks, then run the whole list. A second run skips existing nonempty files.
+Python 3.10+ is required. From this checkout, install once and run the six-track example.
 
 ```sh
-python lyrics_by_author.py --only 003,042
-python lyrics_by_author.py
+python -m pip install .
+lba --demo --out demo
 ```
 
-The example has 73 main tracks. Add `--all` to include four alternate versions and six unverified titles. These counts describe the input, not the number of lyrics available online.
-
-## Prepare another artist's discography with AI
-
-Give a web-enabled AI assistant [the template](discography.template.md) or [the full REBUS example](REBUS_discography.md). Replace `[ARTIST]` below with the exact stage name. An official profile link helps distinguish artists with similar names.
-
-```text
-Rewrite the attached Markdown discography for [ARTIST]. Use the attachment
-as a format reference. Remove all example tracks and links.
-Check official releases, the artist's channel and public music catalogs.
-Return only a UTF-8 Markdown document, without an outer code fence.
-Use the actual artist name in the first heading and keep the centered dot.
-
-# [ARTIST] · Discography
-
-## Tracks
-
-| ID | Title | Source |
-|---:|---|---|
-
-Use one row per verified song. Assign unique IDs starting at 001.
-Keep original spellings. Merge duplicate releases of the same recording.
-Use [Track page](URL) for a verified song-specific link, or — if none
-is available. Do not invent titles or links. Do not include lyrics.
-Omit uncertain matches. Keep the ID, Title and Source headers unchanged.
-```
-
-Save the result as `my_discography.md`. Review the artist, track count and links before running the search. The file name can be anything.
+Open **demo/catalog.html**. Filter by *Needs review* to compare the requested studio recording with a live album. The network failure is simulated. The demo uses synthetic data.
 
 ```sh
-python lyrics_by_author.py my_discography.md --list
-python lyrics_by_author.py my_discography.md --only 001
-python lyrics_by_author.py my_discography.md
+lba --out demo --reject 002
+lba --demo --out demo --retry
+lba --out demo --report
 ```
 
-For example, the heading `# Example Artist · Discography` selects **Example Artist** and writes to `Example Artist_lyrics/` beside the input. A dash in the Source column starts the fallback search immediately. The template's example.org URL is only a placeholder.
+For source-only use, install `python -m pip install -r requirements.txt` and replace `lba` with `python lyrics_by_author.py`. The original script defaults to the bundled REBUS list. Use `--list` to prevent network access.
 
-## Search and results
+## Work with your own catalog
 
-1. Check links in the row first. For the bundled album tables, follow the matching track on the album page. YouTube checks the public description only.
-2. Try the dedicated Lirik catalog for REBUS, then LRCLIB and DuckDuckGo. Other artists go straight from the supplied sources to LRCLIB and DuckDuckGo.
-3. Save a match as a numbered TXT and update `report.csv` after each track. The report includes the source URL, a manual search link and diagnostic notes.
+```sh
+lba --template songs.md
+lba songs.md --list
+```
 
-The CLI's progress messages and CSV fields are in Russian. **Сохранено** means saved, **Уже есть** means skipped because the file exists, and **Не найдено** means the run could not verify a match. Inspect the notes for connection failures or blocked pages. Exit code `1` indicates at least one unresolved track.
+Edit [the template](discography.template.md) before searching. A Markdown heading such as `# Example Artist · Discography` supplies the artist. The [extended example](REBUS_discography.md) includes 73 tracks or 83 with `--all`. CSV also works with ID, Title and Artist or an explicit `--artist`. Source, Album, Aliases and Duration are optional. Use seconds or M:SS for Duration. Keep IDs, input filename and the archive folder stable.
 
-| Option | Purpose |
+```sh
+lba songs.md --only 001,002 --out archive
+lba songs.md --out archive
+lba songs.md --out archive --retry
+```
+
+An online run sends artist and song names to LRCLIB. The program checks explicitly permitted source links first. Add `--allow-host example.org` only for a trusted host whose terms permit automation. Exact hostnames only. YouTube and DuckDuckGo remain manual. No proxy configuration is read. Timeout defaults to 12 seconds per socket operation. You may set `--timeout 20`. Never use a list with private links from an untrusted source.
+
+| Action | Command |
 |---|---|
-| `--list` | Preview the parsed tracks without network requests or output files. |
-| `--only 001,007` | Process selected IDs. Keep IDs stable between runs. |
-| `--all` | Include the extra sections in the REBUS example. |
-| `--artist "Stage Name"` | Override the heading for lookup. The input links stay unchanged. |
-| `--out "results/artist"` | Choose a separate folder for this artist. |
-| `--timeout 20` | Set the network timeout in seconds. Default is 12. |
+| Accept the current local file or a pending text | `lba --out archive --approve 002` |
+| Reject a candidate and retain existing files | `lba --out archive --reject 002` |
+| Fill a missing file with your own UTF-8 text | `lba --out archive --attach 003 song.txt` |
+| Revisit temporary failures, empty results and provider errors | `lba songs.md --out archive --refresh` |
+| Rebuild exports without searching | `lba --out archive --report` |
 
-Search depends on page markup and availability. Short texts may be skipped, and matches can be incomplete. Check the cited page before relying on a result. Only process material you have permission to use and follow each site's terms. Generated lyrics and reports are excluded from Git by default.
+Keep **catalog.sqlite3** with your TXT files. The database contains decision history and may include pending text. The regenerated HTML, CSV and JSON reports contain metadata, not text bodies. The HTML is read-only. The last-run marker compares results processed in that invocation. A report rebuild clears it. Preserve the original input to inspect manual links, since URL parameters are removed from reports.
 
-## Offline tests
+### Import an existing archive
+
+Back it up first. The two offline commands below validate the old report and then create a new database. A legacy file starts as unverified. Missing results start as deferred. Include `--all` if the original report includes versions.
+
+```sh
+lba songs.md --out old-archive --legacy-preview
+lba songs.md --out old-archive --import-legacy
+```
+
+### Experimental MusicBrainz drafts
+
+Use metadata search to choose the correct performer. Replace ARTIST-MBID with the returned UUID. Check the draft before searching. Repeating the import appends previously unseen recording IDs and preserves old rows. A catalog may include collaborations, versions and gaps. Observe [MusicBrainz usage conditions](https://musicbrainz.org/doc/MusicBrainz_API).
+
+```sh
+lba --search-artist "Example Artist"
+lba --mbid ARTIST-MBID --draft songs.csv
+lba songs.csv --list
+```
+
+### Diagnostics and development
+
+Search exit codes are 0 for completed decisions, 1 for unresolved tracks, 2 for invalid input, 3 for service failures across the run, 4 for storage errors and 130 for an interruption. Demo mode returns 0 when it successfully illustrates unresolved cases.
 
 ```sh
 python -m unittest discover -s tests -v
+python tools/check_readiness.py
+python tools/compare_order.py
 ```
+
+The tests use synthetic responses. The order comparison models costs and does not measure live provider speed or accuracy. Include only invented data when reporting a bug.
 
 ## License and use
 
