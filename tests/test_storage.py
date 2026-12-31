@@ -73,3 +73,31 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(report.read_bytes(), raw)
         self.assertEqual(self.dest.read_bytes(), b"mine")
 
+    def test_partial_legacy_keeps_missing_ids_and_orphan_files(self):
+        report = self.out / "report.csv"
+        report.write_text("Номер;Название;Статус;Файл\n001;Example;Не найдено;\n", encoding="utf-8")
+        items = [self.track, Track("002", "Second", (), "Artist")]
+        items.append(Track("003", "Third", (), "Artist"))
+        orphan = self.out / items[-1].filename
+        orphan.write_bytes(b"local data")
+        records = legacy_preview(self.out, items)
+        self.assertFalse((self.out / "catalog.sqlite3").exists())
+        with Catalog(self.out, "Artist", legacy=records) as store:
+            self.assertEqual(store.state("001")["reason"], "legacy_unverified")
+            self.assertEqual(store.state("002")["reason"], "legacy_not_listed")
+            self.assertEqual(store.state("002")["outcome"], "deferred")
+            self.assertEqual(store.state("003")["outcome"], "needs_review")
+            self.assertEqual(store.state("003")["reason"], "legacy_not_listed")
+        self.assertEqual(orphan.read_bytes(), b"local data")
+
+    def test_legacy_rejects_duplicate_headers_and_ragged_rows(self):
+        report = self.out / "report.csv"
+        header = "Номер;Название;Статус;Файл"
+        row = "001;Example;Не найдено;"
+        for fields, values in [(header + ";Файл", row + ";"), (header, row + ";extra"),
+                               (header + ";URL текста", row)]:
+            with self.subTest(fields=fields, values=values):
+                report.write_text(fields + "\n" + values + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "column"):
+                    legacy_preview(self.out, [self.track])
+

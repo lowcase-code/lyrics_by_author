@@ -55,7 +55,13 @@ def legacy_preview(folder, items):
     records = {}
     with (folder / "report.csv").open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, delimiter=";", strict=True)
+        headers = reader.fieldnames or []
+        if (not {"Номер", "Название", "Статус", "Файл"}.issubset(headers)
+                or len(set(headers)) != len(headers) or "" in headers):
+            raise ValueError("Legacy report: missing or duplicate columns")
         for row in reader:
+            if None in row or None in row.values():
+                raise ValueError(f"Legacy row {reader.line_num}: wrong column count")
             code = row.get("Номер")
             track = by_code.get(code)
             if not track or code in records or row.get("Название") != track.title:
@@ -69,6 +75,11 @@ def legacy_preview(folder, items):
             records[code] = (track, digest, public_link(row.get("URL текста") or ""))
     if not records:
         raise ValueError("No legacy rows")
+    # An interrupted or filtered run can legitimately omit tracks. A None URL
+    # distinguishes these from reported rows with no source URL.
+    for code, track in by_code.items():
+        if code not in records:
+            records[code] = (track, check_file(folder / track.filename), None)
     return records
 
 
@@ -111,7 +122,8 @@ class Catalog:
                     if legacy:
                         for track, digest, url in legacy.values():
                             decision = Decision("needs_review" if digest else "deferred",
-                                                "legacy_unverified", "legacy", url)
+                                                "legacy_not_listed" if url is None else "legacy_unverified",
+                                                "legacy", url or "")
                             self._put(track, decision, "", digest)
                 elif legacy:
                     raise ValueError("Catalog already initialized")

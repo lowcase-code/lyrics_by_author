@@ -122,7 +122,12 @@ def _execute(a, default):
     identity = path.name
     if a.legacy_preview or a.import_legacy:
         records = legacy_preview(out, items)
-        print(f"Legacy records: {len(records)}, local files: {sum(bool(r[1]) for r in records.values())}")
+        missing = sorted(code for code, (_, _, url) in records.items() if url is None)
+        print(f"Legacy records: {len(records) - len(missing)}, "
+              f"local files: {sum(bool(r[1]) for r in records.values())}")
+        if missing:
+            print(f"Missing from report ({len(missing)}): {', '.join(missing)}")
+            print("Existing files will need review. Other missing IDs will be deferred.")
         if a.import_legacy:
             with Catalog(out, artist, identity, legacy=records) as store:
                 export(store, set(records))
