@@ -22,7 +22,7 @@ LIRIK_END = re.compile(
 PREVIEW = re.compile(
     r"https?://|(?:sign in|subscribe).*lyrics|текст недоступен|читать далее|показать полностью|"
     r"full lyrics are|see full lyrics|lyrics are unavailable|read more|увійдіть|войдите, чтобы|"
-    r"(?m:^\s*[\[(]?(?:preview|превью|фрагмент|уривок)(?: only)?[\])]?\s*[:.]?\s*$)", re.I)
+    r"(?m:^[ \t]*[\[(]?(?:preview|превью|фрагмент|уривок)(?: only)?[\])]?[ \t]*[:.]?[ \t]*$)", re.I)
 SELECTORS = (
     '[data-lyrics-container="true"]', '[itemprop="lyrics"]', '[data-testid="lyrics"]',
     '#lyrics', '.lyrics', '.lyrics__content', '.song-lyrics', '.songtext', '.song-text',
@@ -87,12 +87,30 @@ def _structured(page, track):
                 yield value
 
 
-def _blocks(page, track, lirik):
-    for selector in SELECTORS:
-        nodes = page.select(selector)
-        if nodes:
-            yield "\n\n".join(block_text(n) for n in nodes)
+def _separate_parts(nodes):
+    """Only adjacent, explicitly marked fragments may form a single body."""
+    if len(nodes) < 2:
+        return False
+    if not all(node.get("data-lyrics-container") == "true" for node in nodes):
+        return True
+    if any(len({node.get(key) for node in nodes}) > 1 for key in ("data-song-id", "data-track-id")):
+        return True
+    return any(a.find_next_sibling() is not b for a, b in zip(nodes, nodes[1:]))
+
+
+def _preview_badge(node):
+    for sibling in (node.find_previous_sibling(), node.find_next_sibling()):
+        if sibling and PREVIEW.fullmatch(sibling.get_text(" ", strip=True)):
+            return True
+    return False
+
+
+def _blocks(page, track, lirik, nodes):
+    if nodes:
+        yield "\n\n".join(block_text(n) for n in nodes)
     yield from _structured(page, track)
+    if nodes:
+        return  # Never bypass a rejected preview by parsing its surrounding article.
     containers = page.select(".entry-content,.post-content,.song-content,article,main")
     if lirik:
         first = page.find(string=lambda s: s and (MARK.search(s) or SECTION.search(s)))
@@ -109,13 +127,23 @@ def _blocks(page, track, lirik):
             yield END.split(value[start.start():], maxsplit=1)[0]
 
 
-def extract(page, url, track, *, searched=False):
+def extract_candidate(page, url, track, *, searched=False):
+    """Return candidate text and an optional reason for manual inspection."""
     domain = host(url)
     state = assess(track, heading(page))
     if manual_only(domain) or state in {"conflict", "ambiguous"} or (searched and state != "match"):
-        return ""
+        return "", ""
+    # A wrapper and a nested text node can both match the provider selectors.
+    # Keep only the leaves so a wrapper cannot duplicate or merge different songs.
+    selected = page.select(",".join(SELECTORS))
+    parents = {id(ancestor) for node in selected for ancestor in node.parents}
+    nodes = [node for node in selected if id(node) not in parents]
+    if _separate_parts(nodes):
+        return "", "multiple_text_blocks"
+    if any(_preview_badge(node) for node in selected):
+        return "", ""
     lirik = domain == "lirik.web.id"
-    for raw in _blocks(page, track, lirik):
+    for raw in _blocks(page, track, lirik, nodes):
         value = clean(raw)
         if lirik:
             value = LIRIK_END.split(value, maxsplit=1)[0].strip()
@@ -123,5 +151,9 @@ def extract(page, url, track, *, searched=False):
             if "\n" not in value.replace("\n\n", ""):
                 value = value.replace("\n\n", "\n")
         if plausible(value):
-            return value
-    return ""
+            return value, ""
+    return "", ""
+
+
+def extract(page, url, track, *, searched=False):
+    return extract_candidate(page, url, track, searched=searched)[0]

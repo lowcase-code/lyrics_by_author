@@ -4,7 +4,7 @@ import socket
 import unittest
 from email.message import Message
 from email.utils import formatdate
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 from bs4 import BeautifulSoup
@@ -129,6 +129,19 @@ class NetworkTests(unittest.TestCase):
         response.headers.replace_header("Content-Type", "image/png")
         self.check_failure("provider_error")
 
+    def test_server_errors_have_per_host_cooldown(self):
+        clock = self.enter_patch("time.monotonic", return_value=10)
+        request = self.enter_patch("_request", side_effect=[
+            (503, {}, ""), (500, {}, ""), (502, {}, ""), (200, {}, "[]")])
+        self.assertEqual(self.check_failure("deferred"), 60)
+        self.assertEqual(self.check_failure("deferred"), 60)
+        self.check_failure("provider_error", SOURCE)
+        self.assertEqual(self.check_failure("deferred", SOURCE), 60)
+        self.assertEqual(self.check_failure("deferred", SOURCE), 60)
+        clock.return_value = 71
+        self.assertEqual(self.net.get(URL), "[]")
+        self.assertEqual(request.call_count, 4)
+
     def test_classification_and_timeout_budget(self):
         self.assertEqual(classify(URLError(socket.gaierror())), "dns")
         self.assertEqual(classify(HTTPError(URL, 429, "", {}, None)), "rate_limited")
@@ -157,6 +170,27 @@ class ExtractionTests(unittest.TestCase):
         for text in (SAMPLE + "…", SAMPLE + "\nRead more", "[Preview]\n" + SAMPLE, SAMPLE[:100]):
             self.assertFalse(plausible(text))
         self.assertEqual(clean("[00:02.3][00:03.23]One\r\n[1:04]Two"), "One\nTwo")
+
+    def test_preview_badge_outside_text_container(self):
+        body = f'<div class="lyrics">{SAMPLE}</div>'
+        badge = '<div class="preview">Preview</div>'
+        for fixture in (badge + body, body + badge, badge + f'<div id="lyrics">{body}</div>'):
+            page = BeautifulSoup("<article>[Verse]" + fixture + "</article>", "html.parser")
+            self.assertFalse(extract(page, SOURCE, TRACK))
+
+    def test_explicit_sibling_parts_and_independent_songs(self):
+        lines = SAMPLE.splitlines()
+        part1, part2 = "\n".join(lines[:3]), "\n".join(lines[3:])
+        first = f'<div data-lyrics-container="true">{part1}</div>'
+        second = f'<div data-lyrics-container="true">{part2}</div>'
+        page = BeautifulSoup(f'<div class="lyrics">{first}{second}</div>', "html.parser")
+        self.assertEqual(extract(page, SOURCE, TRACK), part1 + "\n\n" + part2)
+        for markup in (
+            first + "<h2>Another track</h2>" + second,
+            "<article>" + first + "</article><article>" + second + "</article>",
+            first.replace("<div ", '<div data-track-id="1" ') + second.replace("<div ", '<div data-track-id="2" '),
+        ):
+            self.assertFalse(extract(BeautifulSoup(markup, "html.parser"), SOURCE, TRACK))
 
     def test_heading_and_manual_sources(self):
         body = f'<div class="lyrics">{SAMPLE}</div>'

@@ -66,7 +66,7 @@ class MatchingTests(unittest.TestCase):
         live = replace(TRACK, title="Test (Live)")
         self.assertEqual(assess(live, "Brand — Test Live"), "match")
         self.assertTrue(matches("Test (Live)", "Test Live"))
-        for label in ("Brand — Test Live", "Brand — Test (feat. Guest) Remix",
+        for label in ("Brand — Test Live", "Brand — Test (feat. Guest) Remix", "Brand — Test\nTest Live",
                       "Brand — Test — Live", "Brand — Test\nBrand — Test (Acoustic)"):
             with self.subTest(label=label):
                 self.assertNotEqual(assess(TRACK, label), "match")
@@ -126,6 +126,15 @@ class ProviderTests(unittest.TestCase):
         net = OfflineFixtures(pages={ALBUM: row}, hosts=("example.org",))
         self.assertEqual(Finder(net).find(replace(TRACK, urls=(ALBUM,), album=True)), (TEXT, ALBUM, "Markdown"))
 
+    def test_album_does_not_borrow_credit_or_title_from_other_rows(self):
+        rows = ('<li data-track-name="Other"><b itemprop="byArtist">Brand</b>'
+                f'<a>Test</a><div class="lyrics">{TEXT}</div></li>'
+                f'<li data-track-name="Test"><div class="lyrics">{TEXT}</div></li>')
+        net = OfflineFixtures(pages={ALBUM: rows}, hosts=("example.org",))
+        finder = Finder(net)
+        self.assertFalse(finder.find(replace(TRACK, urls=(ALBUM,), album=True))[0])
+        self.assertEqual(finder.outcome, "needs_review")
+
     def test_ambiguous_candidate_then_exact_match(self):
         net = OfflineFixtures([record(artistName="Brand New")])
         finder = Finder(net)
@@ -136,6 +145,23 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue(finder.find(TRACK)[1].endswith("/2"))
         self.assertEqual(finder.outcome, "matched")
         self.assertEqual(len(finder.attempts), 1)
+
+    def test_multiple_independent_html_bodies_require_review(self):
+        markup = page("Brand — Test") + f'<div class="lyrics">{TEXT} other</div>'
+        finder = Finder(OfflineFixtures(pages={URL: markup}, hosts=("example.org",)))
+        self.assertFalse(finder.find(replace(TRACK, urls=(URL,)))[0])
+        self.assertEqual((finder.outcome, finder.reason), ("needs_review", "multiple_text_blocks"))
+        self.assertFalse(finder.candidate.text)
+
+    def test_blank_plain_falls_back_to_synced_and_invalid_flags_are_errors(self):
+        synced = "\n".join("[00:00.10]" + line for line in TEXT.splitlines())
+        for blank in (None, "  \n", "\u200b"):
+            finder = Finder(OfflineFixtures([record(plainLyrics=blank, syncedLyrics=synced)]))
+            self.assertEqual(finder.find(TRACK)[0], TEXT)
+        for item in (record(instrumental="false"), record(plainLyrics=0, syncedLyrics=synced)):
+            finder = Finder(OfflineFixtures([item]))
+            self.assertFalse(finder.find(TRACK)[0])
+            self.assertEqual(finder.outcome, "provider_error")
 
     def test_version_album_duration_and_multiple_texts(self):
         for track, records, reason in (

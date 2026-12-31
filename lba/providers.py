@@ -6,7 +6,7 @@ import math
 from time import monotonic
 from urllib.parse import urlencode, urljoin, urlsplit
 
-from .extraction import clean, extract, plausible
+from .extraction import clean, extract_candidate, plausible
 from .matching import assess, assess_pair, heading, matches, norm
 from .models import Attempt, Candidate, Track, public_link
 from .network import NetworkError, classify
@@ -34,17 +34,21 @@ def _record_candidate(record):
         raise ValueError("invalid metadata")
     if not str(key).isascii() or not str(key).isdigit():
         raise ValueError("invalid metadata")
+    if type(record.get("instrumental", False)) is not bool:
+        raise ValueError("invalid instrumental flag")
     if record.get("instrumental"):
         return None
-    text = record.get("plainLyrics") or record.get("syncedLyrics") or ""
+    if "plainLyrics" not in record and "syncedLyrics" not in record:
+        raise ValueError("missing content fields")
+    plain, synced = record.get("plainLyrics"), record.get("syncedLyrics")
     album, duration = record.get("albumName") or "", record.get("duration")
-    if not isinstance(text, str) or not isinstance(album, str):
+    if not isinstance(album, str) or any(v is not None and not isinstance(v, str) for v in (plain, synced)):
         raise ValueError("invalid content")
     if duration is not None:
         if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0:
             raise ValueError("invalid duration")
         duration = round(duration)
-    text = clean(text)
+    text = clean(plain or "") or clean(synced or "")
     if not plausible(text):
         return None
     return Candidate(artist, title, f"https://lrclib.net/api/get/{key}", "LRCLIB", text, album, duration)
@@ -93,7 +97,9 @@ def _page_candidate(page, url, track):
         return "no_match", "metadata_conflict", None
     if state == "ambiguous":
         return "needs_review", "ambiguous_identity", Candidate("", label[:240], public_link(url), "Markdown")
-    text = extract(page, url, track)
+    text, issue = extract_candidate(page, url, track)
+    if issue:
+        return "needs_review", issue, Candidate("", label[:240], public_link(url), "Markdown")
     if not text:
         return "no_match", "no_valid_text", None
     if state == "unknown":
@@ -103,14 +109,26 @@ def _page_candidate(page, url, track):
 
 def _album_row(page, url, track):
     for row in page.select("tr,li,[itemprop=track],[data-track-name]"):
-        titles = [row.get("data-track-name", "")]
-        titles.extend(n.get_text(" ", strip=True) for n in row.select("[itemprop=name],a,.track-title"))
+        if row.select_one("[itemprop=track],[data-track-name]"):
+            continue  # A surrounding list can contain several unrelated track credits.
+        titles = [row.get("data-track-name")] if row.get("data-track-name") else []
+        if not titles:
+            nodes = row.select(".track-title,[itemprop=name]") or row.select("a")
+            titles = [n.get_text(" ", strip=True) for n in nodes]
         if not any(matches(track.title, name) for name in titles):
             continue
-        text = extract(row, url, track)
+        text, issue = extract_candidate(row, url, track)
+        if issue:
+            return "needs_review", issue, Candidate("", track.title, public_link(url), "Markdown")
         if not text:
             continue
-        credit = row.select_one("[itemprop=byArtist],.track-artist") or page.select_one("[itemprop=byArtist]")
+        credit = row.select_one("[itemprop=byArtist],.track-artist")
+        if not credit:
+            # A credit on another track cannot prove this row's identity.
+            credit = next((c for c in page.select("[itemprop=byArtist]")
+                           if not c.find_parent(["li", "tr"]) and
+                           not c.find_parent(attrs={"itemprop": "track"}) and
+                           not c.find_parent(attrs={"data-track-name": True})), None)
         artist = credit.get_text(" ", strip=True) if credit else ""
         candidate = Candidate(artist, track.title, public_link(url), "Markdown", text)
         status = assess_pair(track, artist, track.title)

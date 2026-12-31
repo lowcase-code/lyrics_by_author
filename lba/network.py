@@ -36,7 +36,7 @@ def classify(exc):
     if isinstance(exc, NetworkError):
         return exc.kind
     if isinstance(exc, HTTPError):
-        return {401: "blocked", 403: "blocked", 429: "rate_limited", 451: "blocked"}.get(
+        return {401: "blocked", 403: "blocked", 429: "rate_limited", 451: "blocked", 503: "deferred"}.get(
             exc.code, "provider_error")
     if isinstance(exc, URLError):
         return classify(exc.reason) if isinstance(exc.reason, Exception) else "network_error"
@@ -135,6 +135,7 @@ class Network:
         self.offline = False
         self._dns_hosts = set()
         self._failures = Counter()
+        self._server_errors = Counter()
         self._blocked = set()
         self._resume = {}
         self._next = {}
@@ -194,12 +195,16 @@ class Network:
             parts = urlsplit(url)
             domain = _domain(parts.hostname)
             status, headers, body = self._fetch(domain, parts)
+            if 500 <= status < 600:
+                self._server_errors[domain] += 1
+            else:
+                self._server_errors[domain] = 0
             if status in (301, 302, 303, 307, 308) and headers.get("Location"):
                 url = urljoin(url, headers["Location"])
                 if parts.scheme == "https" and urlsplit(url).scheme != "https":
                     raise NetworkError("manual")
                 continue
-            if status == 429 or (status == 503 and headers.get("Retry-After")):
+            if status in (429, 503) or self._server_errors[domain] >= 2:
                 delay = _retry_after(headers.get("Retry-After", ""))
                 self._resume[domain] = time.monotonic() + delay
                 raise NetworkError("rate_limited" if status == 429 else "deferred", delay)
