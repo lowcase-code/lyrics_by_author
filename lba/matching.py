@@ -86,6 +86,8 @@ def heading(page):
 
 def _line_status(track, line):
     line = line.strip()
+    if len(line) > 1024:
+        return "ambiguous"
     clean = _SUFFIX.sub("", _PREFIX.sub("", line))
     parts = _SEPARATOR.split(clean)
     if len(parts) >= 2:
@@ -109,6 +111,9 @@ def _line_status(track, line):
             return "match"
         if _contains(title, label) and _contains(alias, label):
             return "ambiguous"
+    # A separate h1 may contradict an apparently exact <title> by edition alone.
+    if _contains(title, label) and _VERSION.search(label):
+        return "ambiguous"
     return "unknown"
 
 
