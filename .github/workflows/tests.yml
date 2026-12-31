@@ -1,0 +1,36 @@
+name: Offline tests and wheel
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip wheel . --no-deps -w dist
+      - run: python -m pip install --no-index --no-deps --find-links dist lyrics-by-author --pre
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: python tools/check_readiness.py
+      - run: python tools/compare_order.py
+      - name: Smoke test outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          lba --version
+          lba --template example.md
+          lba example.md --list
+          lba --demo --out demo
+          lba --demo --out demo --retry
+
