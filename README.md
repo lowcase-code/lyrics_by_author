@@ -4,7 +4,7 @@
 
 Check a discography without audio files. Find candidate lyrics by performer and track, inspect uncertain matches, and keep a local archive with sources and review decisions. No AI account required. “Artist” refers to the performer, not necessarily the songwriter.
 
-**0.2.0b1 · beta.** Search can still return the wrong text when the source metadata is misleading. Review the source before using a match.
+**0.2.0b2 · beta.** Search can still return the wrong text when the source metadata is misleading. Review the source before using a match.
 
 ## See the workflow offline
 
@@ -50,11 +50,15 @@ An online run sends artist and song names to LRCLIB. The program checks explicit
 | Revisit temporary failures, empty results and provider errors | `lba songs.md --out archive --refresh` |
 | Rebuild exports without searching | `lba --out archive --report` |
 
-Keep **catalog.sqlite3** with your TXT files. The database contains decision history and may include pending text. The regenerated HTML, CSV and JSON reports contain metadata, not text bodies. The HTML is read-only. The last-run marker compares results processed in that invocation. A report rebuild clears it. Preserve the original input to inspect manual links, since URL parameters are removed from reports.
+Keep **catalog.sqlite3** with your TXT files. The database contains decision history and may include pending text. HTML, CSV and JSON contain metadata only. Preserve the original input to inspect manual links, since URL parameters are removed from reports.
+
+Use **Changed** in the read-only HTML report to compare results with the preceding catalog run, import or review action. The first run marks all entries as new. JSON and CSV include `previous_outcome`, `previous_reason` and `previous_file_state`. Rebuilding with `--report` preserves the comparison and checks for local edits again. This also works after an export failed because the CSV was open. Existing 0.2.0b1 catalogs use their state at upgrade as the baseline.
 
 ### Import an existing archive
 
 Back it up first. The two offline commands below validate the old report and then create a new database. A legacy file starts as unverified. Missing results start as deferred. Include `--all` if the original report includes versions.
+
+If an interrupted run omitted IDs from the old report, the preview lists them. Import keeps each ID, queues any existing file for review and defers entries without files. Correct malformed rows or duplicate headers before importing.
 
 ```sh
 lba songs.md --out old-archive --legacy-preview

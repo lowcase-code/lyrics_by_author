@@ -18,6 +18,8 @@ Start in a fresh folder. Open `demo/catalog.html` and filter by **Needs review**
 
 Use `lba --out demo --report` to rebuild `catalog.html`, `catalog.csv` and `catalog.json` from `catalog.sqlite3`. Reload the page. Keep the database with the TXT files. It can contain pending text and review history.
 
+After the retry, select **Changed**. Track 004 moved from **Network error** to **Matched**. This filter compares the catalog with the previous run or review action. Rebuilding with `--report` keeps that comparison, even after a locked CSV prevented export. The first run labels every track as new.
+
 ## Check your own list
 
 Create a file with `lba --template songs.md`. Replace the example artist and rows. Keep numeric IDs stable and use a separate folder per catalog. `--list` previews input offline. The next command searches two IDs online.
@@ -36,6 +38,8 @@ Repeat the search command with `--retry` for temporary failures only. Use `--ref
 ## Import an older archive
 
 Use the original list and the folder containing `report.csv` and its TXT files. Review the preview before importing. Check imported matches manually.
+
+If the report is incomplete, the preview lists missing IDs. Import sends their existing files to review and marks the remaining entries **Deferred**. Approving a local file requires nonempty UTF-8 text.
 
 ```sh
 lba songs.md --out old-archive --legacy-preview

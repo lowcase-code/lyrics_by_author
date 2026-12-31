@@ -34,6 +34,10 @@ def read_text_file(path):
     if not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_BYTES:
         raise ValueError("Expected a regular UTF-8 file up to 2 MB")
     text = path.read_text(encoding="utf-8-sig")
+    return validate_text(text)
+
+
+def validate_text(text):
     if not text.strip() or "\x00" in text:
         raise ValueError("Expected non-empty text")
     return text
@@ -204,12 +208,19 @@ class Catalog:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             actual = check_file(self.folder / track.filename)
-            if accept_local and actual in {"", "empty"}:
-                raise ValueError("Missing or empty local file")
+            if accept_local:
+                if actual in {"", "empty"}:
+                    raise ValueError("Missing or empty local file")
+                data = (self.folder / track.filename).read_bytes()
+                if fingerprint(data) != actual:
+                    raise ValueError("Local file changed during approval. Review it again.")
+                validate_text(data.decode("utf-8-sig"))
             if actual and value:
                 raise ValueError("Local file already exists. Review it first.")
             if decision.outcome == "needs_review" and decision.candidate:
                 value = decision.candidate.text
+            if value:
+                validate_text(value)
             if len(value.encode("utf-8")) > MAX_BYTES:
                 raise ValueError("Text exceeds 2 MB")
             digest = actual if accept_local else ""

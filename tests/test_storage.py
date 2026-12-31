@@ -57,6 +57,22 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(store.state("001")["outcome"], "rejected")
             self.assertTrue(self.dest.exists())
 
+    def test_approval_validates_local_files_without_rewriting_them(self):
+        with Catalog(self.out, "Artist") as store:
+            store.save(self.track, Decision("needs_review"))
+            for data in [b"\xff", b" \t\r\n", b"text\x00data", b"\xef\xbb\xbf"]:
+                with self.subTest(data=data):
+                    self.dest.write_bytes(data)
+                    with self.assertRaises(ValueError):
+                        store.review("001", "approve")
+                    self.assertEqual(store.state("001")["outcome"], "needs_review")
+                    self.assertEqual(self.dest.read_bytes(), data)
+            good = b"\xef\xbb\xbfLocal fixture\r\n"
+            self.dest.write_bytes(good)
+            store.review("001", "approve")
+            self.assertEqual(store.state("001")["outcome"], "matched")
+            self.assertEqual(self.dest.read_bytes(), good)
+
     def test_legacy_preview_and_import_preserve_originals(self):
         self.dest.write_bytes(b"mine")
         report = self.out / "report.csv"
